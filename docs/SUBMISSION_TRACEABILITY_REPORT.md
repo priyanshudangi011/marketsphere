@@ -5,7 +5,8 @@
 **Live Web URL (Verified Live):** https://web-production-f4aae8dc.up.railway.app  
 **Live API Base URL (Verified Live):** https://api-production-2a60ad3c.up.railway.app/api/v1  
 **Live FastAPI URL (Verified Live):** https://ai-recommender-production.up.railway.app  
-**GitHub Repository:** Approved for public `marketsphere` publication; awaiting `gh auth login` completion by user
+**GitHub Repository (Public):** https://github.com/priyanshudangi011/marketsphere  
+**GitHub Actions CI/CD Run:** https://github.com/priyanshudangi011/marketsphere/actions/runs/50123522878
 
 ---
 
@@ -22,7 +23,7 @@
 | Playwright 5-Role E2E Suite | **PASS** | `apps/web/tests/e2e/marketplace.spec.ts`: `5/5` passed (`6.3s`) in Chromium against local FastAPI + Express API + Next.js |
 | Desktop & Mobile Screenshots | **PASS** | Captured & visually inspected `desktop_storefront.png`, `desktop_product.png`, `desktop_seller.png`, `desktop_admin.png`, and `mobile_storefront.png` in `docs/screenshots/` |
 | Live Railway Deployment (`web`, `api`, `ai-recommender`) | **PASS (Live & Verified)** | Deployments `abd00181` (`web`), `9f414975` (`api`), `0fc32155` (`ai-recommender`) `SUCCESS`; `/ready` (`postgresConnected: true`, `redisStatus: "ok"`, `fastApiStatus: "ok"`, `productsCount: 32`), `/products?limit=40` (`32` items with images), `/recommendations` (`4` items, `source: fastapi`), `/eval/run` (`5/5`, `pass_rate: 1.0`), and all 8 Next.js routes + assets HTTP `200` |
-| Public GitHub Repository (`marketsphere`) | **AWAITING `gh auth login`** | User approved public repo creation; awaiting `gh auth login` session to run `gh repo create marketsphere --public --source=. --remote=origin --push` |
+| Public GitHub Repository & Actions CI/CD | **PASS (Live & Green)** | Public repo https://github.com/priyanshudangi011/marketsphere created and pushed; GitHub Actions run `50123522878` passed all 5 jobs (`node-quality-and-tests`, `python-ai-and-eval-gate`, `docker-build`, `deploy-staging`, `deploy-production`) |
 
 ---
 
@@ -81,12 +82,11 @@
 - **Implementation:** `docker-compose.yml` (`postgres`, `redis`, `ai-recommender`, `api`, `worker`, `web` across isolated networks), non-root `appuser` Dockerfiles (`apps/api/Dockerfile`, `apps/web/Dockerfile` updated to copy `apps/web/public`, `services/ai-recommender/Dockerfile`), `.dockerignore`, `.railwayignore`.
 
 ### Assessment 10 — Git Collaboration & Reviews (+ Versioned Prompts & Agents)
-- **Implementation:** `.github/PULL_REQUEST_TEMPLATE.md`, `.github/CODEOWNERS`, versioned `PROMPT_REGISTRY` (`v1.1.0`, `v1.2.0`) with runtime rollback, `gh` CLI installed locally (`v2.108.0`).
-- **Pending:** User approved public `marketsphere` GitHub repository creation; awaiting user `gh auth login` session to run `gh repo create marketsphere --public --source=. --remote=origin --push`.
+- **Implementation:** `.github/PULL_REQUEST_TEMPLATE.md`, `.github/CODEOWNERS`, versioned `PROMPT_REGISTRY` (`v1.1.0`, `v1.2.0`) with runtime rollback, public GitHub repository https://github.com/priyanshudangi011/marketsphere.
 
 ### Assessment 11 — Marketplace CI/CD (+ AI Quality Gates)
 - **Implementation:** `.github/workflows/ci-cd.yml` (`node-quality-and-tests`, `python-ai-and-eval-gate` asserting `pass_rate >= 1.0`, `docker-build`, `deploy-staging`, `deploy-production`).
-- **Pending:** GitHub Actions run history activates once pushed to GitHub.
+- **Evidence:** Live GitHub Actions run `50123522878` passed all 5 jobs on `main` (https://github.com/priyanshudangi011/marketsphere/actions/runs/50123522878); note `deploy-staging`/`deploy-production` jobs execute pipeline promotion placeholders while Railway hosts the live containers directly.
 
 ### Assessment 12 — Commerce Test Suite (+ AI Evaluation & Regression Testing)
 - **Verified Observed Results:**
