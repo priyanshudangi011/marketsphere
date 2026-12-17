@@ -6,7 +6,7 @@ let pool: Pool | null = null;
 export function getPostgresPool(): Pool {
   if (!pool) {
     pool = new Pool({
-      connectionString: config.databaseUrl,
+      connectionString: process.env.DATABASE_URL ?? config.databaseUrl,
       max: Number(process.env.PG_POOL_MAX ?? 20),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,

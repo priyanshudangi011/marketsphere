@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { createProductSchema, reviewSchema } from '@marketsphere/shared';
+import { runDurableTx } from '../db/pgTransactions.js';
 import { store } from '../db/store.js';
 import {
   calculatePricingViaFastApi,
@@ -235,131 +236,138 @@ catalogRouter.get('/products/:id', (req, res, next) => {
   });
 });
 
-catalogRouter.post('/products', authenticate, requireRole('seller', 'admin'), (req, res, next) => {
+catalogRouter.post('/products', authenticate, requireRole('seller', 'admin'), async (req, res, next) => {
   try {
     const body = createProductSchema.parse(req.body);
-    const seller = Array.from(store.sellers.values()).find((s) => s.ownerUserId === req.user!.sub);
-    if (!seller && req.user!.role !== 'admin') {
-      throw new AppError(403, 'SELLER_PROFILE_REQUIRED', 'Complete seller onboarding first.');
-    }
-    const targetSeller = seller ?? Array.from(store.sellers.values())[0];
-    if (!targetSeller || targetSeller.status !== 'approved') {
-      throw new AppError(403, 'SELLER_NOT_APPROVED', 'Only approved sellers can publish products.');
-    }
-
-    const slugConflict = Array.from(store.products.values()).some((p) => p.slug === body.slug);
-    if (slugConflict) {
-      throw new AppError(409, 'SLUG_EXISTS', 'A product with this slug already exists.');
-    }
-
-    for (const v of body.variants) {
-      const wh = store.warehouses.get(v.warehouseId);
-      if (!wh || (req.user!.role === 'seller' && wh.sellerId !== targetSeller.id)) {
-        throw new AppError(403, 'INVALID_WAREHOUSE', `Warehouse '${v.warehouseId}' is not owned by your seller account.`);
+    const data = await runDurableTx(() => {
+      const seller = Array.from(store.sellers.values()).find((s) => s.ownerUserId === req.user!.sub);
+      if (!seller && req.user!.role !== 'admin') {
+        throw new AppError(403, 'SELLER_PROFILE_REQUIRED', 'Complete seller onboarding first.');
       }
-      const skuConflict = Array.from(store.skus.values()).some((s) => s.skuCode === v.sku);
-      if (skuConflict) {
-        throw new AppError(409, 'SKU_EXISTS', `SKU '${v.sku}' already exists.`);
+      const targetSeller = seller ?? Array.from(store.sellers.values())[0];
+      if (!targetSeller || targetSeller.status !== 'approved') {
+        throw new AppError(403, 'SELLER_NOT_APPROVED', 'Only approved sellers can publish products.');
       }
-    }
 
-    const now = new Date().toISOString();
-    const productId = `prd-${crypto.randomUUID().slice(0, 8)}`;
-    const product = {
-      id: productId,
-      sellerId: targetSeller.id,
-      title: body.title,
-      slug: body.slug,
-      description: body.description,
-      category: body.category,
-      brand: body.brand,
-      attributes: body.attributes,
-      isPublished: true,
-      createdAt: now,
-    };
-    store.products.set(productId, product);
+      const slugConflict = Array.from(store.products.values()).some((p) => p.slug === body.slug);
+      if (slugConflict) {
+        throw new AppError(409, 'SLUG_EXISTS', 'A product with this slug already exists.');
+      }
 
-    const createdSkus = body.variants.map((v) => {
-      const skuId = `sku-${crypto.randomUUID().slice(0, 8)}`;
-      const sku = {
-        id: skuId,
-        productId,
+      for (const v of body.variants) {
+        const wh = store.warehouses.get(v.warehouseId);
+        if (!wh || (req.user!.role === 'seller' && wh.sellerId !== targetSeller.id)) {
+          throw new AppError(403, 'INVALID_WAREHOUSE', `Warehouse '${v.warehouseId}' is not owned by your seller account.`);
+        }
+        const skuConflict = Array.from(store.skus.values()).some((s) => s.skuCode === v.sku);
+        if (skuConflict) {
+          throw new AppError(409, 'SKU_EXISTS', `SKU '${v.sku}' already exists.`);
+        }
+      }
+
+      const now = new Date().toISOString();
+      const productId = `prd-${crypto.randomUUID().slice(0, 8)}`;
+      const product = {
+        id: productId,
         sellerId: targetSeller.id,
-        skuCode: v.sku,
-        title: v.title,
-        priceCents: v.priceCents,
-        currency: v.currency,
-        isActive: true,
+        title: body.title,
+        slug: body.slug,
+        description: body.description,
+        category: body.category,
+        brand: body.brand,
+        attributes: body.attributes,
+        isPublished: true,
+        createdAt: now,
       };
-      store.skus.set(skuId, sku);
+      store.products.set(productId, product);
 
-      const balId = `${skuId}:${v.warehouseId}`;
-      store.inventoryBalances.set(balId, {
-        id: balId,
-        skuId,
-        warehouseId: v.warehouseId,
-        onHand: v.initialStock,
-        reserved: 0,
-        version: 1,
-        updatedAt: now,
-      });
+      const createdSkus = body.variants.map((v) => {
+        const skuId = `sku-${crypto.randomUUID().slice(0, 8)}`;
+        const sku = {
+          id: skuId,
+          productId,
+          sellerId: targetSeller.id,
+          skuCode: v.sku,
+          title: v.title,
+          priceCents: v.priceCents,
+          currency: v.currency,
+          isActive: true,
+        };
+        store.skus.set(skuId, sku);
 
-      if (v.initialStock > 0) {
-        store.stockLedger.push({
-          id: crypto.randomUUID(),
+        const balId = `${skuId}:${v.warehouseId}`;
+        store.inventoryBalances.set(balId, {
+          id: balId,
           skuId,
           warehouseId: v.warehouseId,
-          delta: v.initialStock,
-          movementType: 'restock',
-          referenceType: 'product_create',
-          referenceId: productId,
-          idempotencyKey: `init:${skuId}`,
-          createdAt: now,
+          onHand: v.initialStock,
+          reserved: 0,
+          version: 1,
+          updatedAt: now,
         });
-      }
-      return sku;
-    });
 
-    // Index new product into AI knowledge store for grounded retrieval
-    store.upsertKnowledgeChunk({
-      sourceType: 'product',
-      sourceId: product.id,
-      tenantId: 'global',
-      accessScope: 'public',
-      allowedRoles: ['customer', 'seller', 'warehouse_operator', 'support_agent', 'admin'],
-      content: `Product ${product.title} by ${product.brand} (${product.category}): ${product.description}`,
-      metadata: { productId: product.id, category: product.category, brand: product.brand },
-      isRevoked: false,
+        if (v.initialStock > 0) {
+          store.stockLedger.push({
+            id: crypto.randomUUID(),
+            skuId,
+            warehouseId: v.warehouseId,
+            delta: v.initialStock,
+            movementType: 'restock',
+            referenceType: 'product_create',
+            referenceId: productId,
+            idempotencyKey: `init:${skuId}`,
+            createdAt: now,
+          });
+        }
+        return sku;
+      });
+
+      // Index new product into AI knowledge store for grounded retrieval
+      store.upsertKnowledgeChunk({
+        sourceType: 'product',
+        sourceId: product.id,
+        tenantId: 'global',
+        accessScope: 'public',
+        allowedRoles: ['customer', 'seller', 'warehouse_operator', 'support_agent', 'admin'],
+        content: `Product ${product.title} by ${product.brand} (${product.category}): ${product.description}`,
+        metadata: { productId: product.id, category: product.category, brand: product.brand },
+        isRevoked: false,
+      });
+
+      return { ...product, skus: createdSkus };
     });
 
     res.status(201).json({
       success: true,
       requestId: req.requestId,
-      data: { ...product, skus: createdSkus },
+      data,
     });
   } catch (err) {
     next(err);
   }
 });
 
-catalogRouter.post('/products/:id/reviews', authenticate, requireRole('customer', 'admin'), (req, res, next) => {
+catalogRouter.post('/products/:id/reviews', authenticate, requireRole('customer', 'admin'), async (req, res, next) => {
   try {
-    const product = store.products.get(String(req.params.id));
-    if (!product) {
-      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
-    }
     const body = reviewSchema.parse({ ...req.body, productId: req.params.id });
-    const reviewId = `${product.id}:${req.user!.sub}`;
-    const review = {
-      id: reviewId,
-      productId: product.id,
-      customerId: req.user!.sub,
-      rating: body.rating,
-      title: body.title,
-      comment: body.comment,
-      createdAt: new Date().toISOString(),
-    };
-    store.reviews.set(reviewId, review);
+    const review = await runDurableTx(() => {
+      const product = store.products.get(String(req.params.id));
+      if (!product) {
+        throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
+      }
+      const reviewId = `${product.id}:${req.user!.sub}`;
+      const created = {
+        id: reviewId,
+        productId: product.id,
+        customerId: req.user!.sub,
+        rating: body.rating,
+        title: body.title,
+        comment: body.comment,
+        createdAt: new Date().toISOString(),
+      };
+      store.reviews.set(reviewId, created);
+      return created;
+    });
     res.status(201).json({ success: true, requestId: req.requestId, data: review });
   } catch (err) {
     next(err);

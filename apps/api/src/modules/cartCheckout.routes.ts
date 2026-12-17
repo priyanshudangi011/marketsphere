@@ -3,6 +3,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { addToCartSchema, checkoutSchema } from '@marketsphere/shared';
 import { config } from '../config/env.js';
+import {
+  claimIdempotencyKeyPgTx,
+  reserveBalanceInPgTx,
+  runDurableTx,
+} from '../db/pgTransactions.js';
 import { store, type OrderItemRecord, type OrderRecord } from '../db/store.js';
 import { emailSandbox, paymentSandbox } from '../integrations/thirdPartySandboxes.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
@@ -46,78 +51,91 @@ cartCheckoutRouter.get('/cart', authenticate, (req, res) => {
   });
 });
 
-cartCheckoutRouter.post('/cart/items', authenticate, (req, res, next) => {
+cartCheckoutRouter.post('/cart/items', authenticate, async (req, res, next) => {
   try {
     const body = addToCartSchema.parse(req.body);
-    const sku = store.skus.get(body.skuId);
-    if (!sku || !sku.isActive) {
-      throw new AppError(404, 'SKU_NOT_FOUND', 'Requested SKU is unavailable.');
-    }
+    const data = await runDurableTx(() => {
+      const sku = store.skus.get(body.skuId);
+      if (!sku || !sku.isActive) {
+        throw new AppError(404, 'SKU_NOT_FOUND', 'Requested SKU is unavailable.');
+      }
 
-    const items = store.carts.get(req.user!.sub) ?? [];
-    const existing = items.find((i) => i.skuId === body.skuId);
-    if (existing) {
-      existing.quantity += body.quantity;
-    } else {
-      items.push({ skuId: body.skuId, quantity: body.quantity, addedAt: new Date().toISOString() });
-    }
-    store.carts.set(req.user!.sub, items);
+      const items = store.carts.get(req.user!.sub) ?? [];
+      const existing = items.find((i) => i.skuId === body.skuId);
+      if (existing) {
+        existing.quantity += body.quantity;
+      } else {
+        items.push({ skuId: body.skuId, quantity: body.quantity, addedAt: new Date().toISOString() });
+      }
+      store.carts.set(req.user!.sub, items);
+      return getCartDetails(req.user!.sub);
+    });
 
     res.status(201).json({
       success: true,
       requestId: req.requestId,
-      data: getCartDetails(req.user!.sub),
+      data,
     });
   } catch (err) {
     next(err);
   }
 });
 
-cartCheckoutRouter.patch('/cart/items/:skuId', authenticate, (req, res, next) => {
+cartCheckoutRouter.patch('/cart/items/:skuId', authenticate, async (req, res, next) => {
   try {
     const { quantity } = z.object({ quantity: z.number().int().min(0).max(100) }).parse(req.body);
-    const items = store.carts.get(req.user!.sub) ?? [];
-    if (quantity === 0) {
+    const data = await runDurableTx(() => {
+      const items = store.carts.get(req.user!.sub) ?? [];
+      if (quantity === 0) {
+        store.carts.set(
+          req.user!.sub,
+          items.filter((i) => i.skuId !== req.params.skuId)
+        );
+      } else {
+        const existing = items.find((i) => i.skuId === req.params.skuId);
+        if (!existing) {
+          throw new AppError(404, 'CART_ITEM_NOT_FOUND', 'Cart item not found.');
+        }
+        existing.quantity = quantity;
+        store.carts.set(req.user!.sub, items);
+      }
+      return getCartDetails(req.user!.sub);
+    });
+    res.json({
+      success: true,
+      requestId: req.requestId,
+      data,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+cartCheckoutRouter.delete('/cart/items/:skuId', authenticate, async (req, res, next) => {
+  try {
+    const data = await runDurableTx(() => {
+      const items = store.carts.get(req.user!.sub) ?? [];
       store.carts.set(
         req.user!.sub,
         items.filter((i) => i.skuId !== req.params.skuId)
       );
-    } else {
-      const existing = items.find((i) => i.skuId === req.params.skuId);
-      if (!existing) {
-        throw new AppError(404, 'CART_ITEM_NOT_FOUND', 'Cart item not found.');
-      }
-      existing.quantity = quantity;
-      store.carts.set(req.user!.sub, items);
-    }
+      return getCartDetails(req.user!.sub);
+    });
     res.json({
       success: true,
       requestId: req.requestId,
-      data: getCartDetails(req.user!.sub),
+      data,
     });
   } catch (err) {
     next(err);
   }
-});
-
-cartCheckoutRouter.delete('/cart/items/:skuId', authenticate, (req, res) => {
-  const items = store.carts.get(req.user!.sub) ?? [];
-  store.carts.set(
-    req.user!.sub,
-    items.filter((i) => i.skuId !== req.params.skuId)
-  );
-  res.json({
-    success: true,
-    requestId: req.requestId,
-    data: getCartDetails(req.user!.sub),
-  });
 });
 
 cartCheckoutRouter.post('/checkout', authenticate, requireRole('customer', 'admin'), checkoutLimiter, async (req, res, next) => {
   try {
     const body = checkoutSchema.parse(req.body);
 
-    const checkoutResult = await store.withLock(async () => {
+    const checkoutResult = await runDurableTx(async (pgClient) => {
       // 1. Idempotency check: prevent duplicate order on network retry
       const existingOrder = Array.from(store.orders.values()).find(
         (o) => o.idempotencyKey === body.idempotencyKey && o.customerId === req.user!.sub
@@ -214,15 +232,38 @@ cartCheckoutRouter.post('/checkout', authenticate, requireRole('customer', 'admi
 
       const orderId = `ord-${crypto.randomUUID().slice(0, 8)}`;
 
-      // 4. Reserve stock and append stock_ledger entries
+      // 4. Reserve stock (with PostgreSQL FOR UPDATE row locks when DATA_BACKEND=postgres) and append stock_ledger entries
       const orderItems: OrderItemRecord[] = [];
       for (const alloc of plannedAllocations) {
+        const resvId = `resv-${crypto.randomUUID().slice(0, 8)}`;
+        const ledgerId = crypto.randomUUID();
+        const resvIdemKey = `resv:${orderId}:${alloc.skuId}`;
+        const ledgerIdemKey = `ledger:reserve:${orderId}:${alloc.skuId}`;
+
+        if (pgClient) {
+          const lockedWh = await reserveBalanceInPgTx(pgClient, {
+            skuId: alloc.skuId,
+            quantity: alloc.quantity,
+            reservationId: resvId,
+            orderId,
+            userId: req.user!.sub,
+            resvIdempotencyKey: resvIdemKey,
+            ledgerId,
+            ledgerIdempotencyKey: ledgerIdemKey,
+            expiresAt,
+            nowIso,
+          });
+          if (!lockedWh) {
+            throw new AppError(409, 'INSUFFICIENT_STOCK', `Insufficient available stock for SKU ${alloc.skuId}.`);
+          }
+          alloc.warehouseId = lockedWh;
+        }
+
         const bal = store.inventoryBalances.get(`${alloc.skuId}:${alloc.warehouseId}`)!;
         bal.reserved += alloc.quantity;
         bal.version += 1;
         bal.updatedAt = nowIso;
 
-        const resvId = `resv-${crypto.randomUUID().slice(0, 8)}`;
         store.stockReservations.set(resvId, {
           id: resvId,
           skuId: alloc.skuId,
@@ -231,20 +272,20 @@ cartCheckoutRouter.post('/checkout', authenticate, requireRole('customer', 'admi
           userId: req.user!.sub,
           quantity: alloc.quantity,
           status: 'active',
-          idempotencyKey: `resv:${orderId}:${alloc.skuId}`,
+          idempotencyKey: resvIdemKey,
           expiresAt,
           createdAt: nowIso,
         });
 
         store.stockLedger.push({
-          id: crypto.randomUUID(),
+          id: ledgerId,
           skuId: alloc.skuId,
           warehouseId: alloc.warehouseId,
           delta: -alloc.quantity,
           movementType: 'reserve',
           referenceType: 'order',
           referenceId: orderId,
-          idempotencyKey: `ledger:reserve:${orderId}:${alloc.skuId}`,
+          idempotencyKey: ledgerIdemKey,
           createdAt: nowIso,
         });
 
@@ -306,6 +347,16 @@ cartCheckoutRouter.post('/checkout', authenticate, requireRole('customer', 'admi
         updatedAt: nowIso,
       };
       store.payments.set(paymentId, payment);
+
+      if (pgClient) {
+        const claimed = await claimIdempotencyKeyPgTx(pgClient, `checkout:${req.user!.sub}`, body.idempotencyKey, {
+          orderId,
+          paymentId,
+        });
+        if (!claimed) {
+          throw new AppError(409, 'DUPLICATE_CHECKOUT', 'Checkout idempotency key already claimed.');
+        }
+      }
 
       // Clear customer cart after successful reservation & order creation
       store.carts.set(req.user!.sub, []);

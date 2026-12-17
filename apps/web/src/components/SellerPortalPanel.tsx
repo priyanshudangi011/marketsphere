@@ -82,6 +82,12 @@ export function SellerPortalPanel({ onNotify }: { onNotify: (msg: string) => voi
   const [supportEmail, setSupportEmail] = useState('');
 
   const isSellerOrAdmin = Boolean(token && (user?.role === 'seller' || user?.role === 'admin'));
+  const canAccessInventory = Boolean(
+    token && (user?.role === 'seller' || user?.role === 'warehouse_operator' || user?.role === 'admin')
+  );
+  const canExpireReservations = Boolean(
+    token && (user?.role === 'warehouse_operator' || user?.role === 'admin')
+  );
 
   const sellerProfileQuery = useQuery({
     queryKey: ['seller-me', user?.id],
@@ -99,14 +105,28 @@ export function SellerPortalPanel({ onNotify }: { onNotify: (msg: string) => voi
 
   const inventoryQuery = useQuery({
     queryKey: ['seller-inventory', user?.id],
-    enabled: isSellerOrAdmin,
+    enabled: canAccessInventory,
     queryFn: () => apiRequest<InventoryBalanceDto[]>('/inventory', { token }),
   });
 
   const warehousesQuery = useQuery({
     queryKey: ['seller-warehouses', user?.id],
-    enabled: isSellerOrAdmin,
+    enabled: canAccessInventory,
     queryFn: () => apiRequest<WarehouseDto[]>('/warehouses', { token }),
+  });
+
+  const expireReservationsMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ releasedCount: number }>('/inventory/expire-reservations', {
+        method: 'POST',
+        token,
+      }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['seller-inventory'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      onNotify(`Released ${res.data?.releasedCount ?? 0} expired stock reservations.`);
+    },
+    onError: (err: Error) => onNotify(err.message),
   });
 
   const restockMutation = useMutation({
@@ -244,6 +264,17 @@ export function SellerPortalPanel({ onNotify }: { onNotify: (msg: string) => voi
     );
   }
 
+  if (user?.role === 'support_agent') {
+    return (
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h2 className="text-base font-semibold text-slate-900">Support Role Scope</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Support agents manage customer returns, refunds, and AI observability from the <strong>Admin</strong> tab and fulfill/inspect orders from the <strong>Orders</strong> tab.
+        </p>
+      </section>
+    );
+  }
+
   const settlement = settlementsQuery.data?.data;
   const balances = inventoryQuery.data?.data ?? [];
 
@@ -285,7 +316,21 @@ export function SellerPortalPanel({ onNotify }: { onNotify: (msg: string) => voi
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h3 className="text-sm font-semibold text-slate-900">SKU Inventory Balances</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">
+              {user?.role === 'warehouse_operator' ? 'Warehouse Inventory & Reservation Operations' : 'SKU Inventory Balances'}
+            </h3>
+            {canExpireReservations && (
+              <button
+                type="button"
+                disabled={expireReservationsMutation.isPending}
+                onClick={() => expireReservationsMutation.mutate()}
+                className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Expire Stale Reservations
+              </button>
+            )}
+          </div>
           <div className="mt-3 space-y-2">
             {balances.map((bal) => (
               <div key={bal.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-xs">
@@ -374,58 +419,60 @@ export function SellerPortalPanel({ onNotify }: { onNotify: (msg: string) => voi
         </section>
       </div>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center gap-2">
-          <PlusCircle className="h-4 w-4 text-brand-600" />
-          <h3 className="text-sm font-semibold text-slate-900">Publish New Product & SKU</h3>
-        </div>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            createProductMutation.mutate();
-          }}
-          className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"
-        >
-          <input required value={prodTitle} onChange={(e) => setProdTitle(e.target.value)} placeholder="Product Title" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
-          <input required pattern="[a-z0-9-]+" value={prodSlug} onChange={(e) => setProdSlug(e.target.value)} placeholder="slug-lowercase-dashes" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
-          <input required value={prodBrand} onChange={(e) => setProdBrand(e.target.value)} placeholder="Brand Name" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
-          <select value={prodCategory} onChange={(e) => setProdCategory(e.target.value)} className="rounded border border-slate-300 px-3 py-1.5 text-xs">
-            <option value="Electronics">Electronics</option>
-            <option value="Audio">Audio</option>
-            <option value="Accessories">Accessories</option>
-          </select>
-          <input required pattern="[A-Za-z0-9_-]+" value={skuCode} onChange={(e) => setSkuCode(e.target.value)} placeholder="SKU Code (e.g. APX-MOUSE-1)" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
-          <input required value={skuTitle} onChange={(e) => setSkuTitle(e.target.value)} placeholder="Variant Name" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
-          <input required type="number" min={1} value={priceDollars} onChange={(e) => setPriceDollars(e.target.value)} placeholder="Price USD" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
-          <input required type="number" min={0} value={initialStock} onChange={(e) => setInitialStock(e.target.value)} placeholder="Initial Stock" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
-          <select
-            value={warehouseId || warehousesQuery.data?.data?.[0]?.id || ''}
-            onChange={(e) => setWarehouseId(e.target.value)}
-            className="rounded border border-slate-300 px-3 py-1.5 text-xs"
+      {isSellerOrAdmin && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-2">
+            <PlusCircle className="h-4 w-4 text-brand-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Publish New Product & SKU</h3>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createProductMutation.mutate();
+            }}
+            className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"
           >
-            {(warehousesQuery.data?.data ?? []).map((wh) => (
-              <option key={wh.id} value={wh.id}>
-                {wh.name} ({wh.code})
-              </option>
-            ))}
-          </select>
-          <textarea
-            required
-            minLength={10}
-            value={prodDesc}
-            onChange={(e) => setProdDesc(e.target.value)}
-            placeholder="Product description (min 10 chars)..."
-            className="rounded border border-slate-300 px-3 py-1.5 text-xs sm:col-span-3"
-          />
-          <button
-            type="submit"
-            disabled={createProductMutation.isPending}
-            className="rounded bg-brand-600 px-4 py-2 text-xs font-medium text-white hover:bg-brand-700 sm:col-span-3"
-          >
-            {createProductMutation.isPending ? 'Publishing...' : 'Publish Product & Index for AI Search'}
-          </button>
-        </form>
-      </section>
+            <input required value={prodTitle} onChange={(e) => setProdTitle(e.target.value)} placeholder="Product Title" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
+            <input required pattern="[a-z0-9-]+" value={prodSlug} onChange={(e) => setProdSlug(e.target.value)} placeholder="slug-lowercase-dashes" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
+            <input required value={prodBrand} onChange={(e) => setProdBrand(e.target.value)} placeholder="Brand Name" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
+            <select value={prodCategory} onChange={(e) => setProdCategory(e.target.value)} className="rounded border border-slate-300 px-3 py-1.5 text-xs">
+              <option value="Electronics">Electronics</option>
+              <option value="Audio">Audio</option>
+              <option value="Accessories">Accessories</option>
+            </select>
+            <input required pattern="[A-Za-z0-9_-]+" value={skuCode} onChange={(e) => setSkuCode(e.target.value)} placeholder="SKU Code (e.g. APX-MOUSE-1)" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
+            <input required value={skuTitle} onChange={(e) => setSkuTitle(e.target.value)} placeholder="Variant Name" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
+            <input required type="number" min={1} value={priceDollars} onChange={(e) => setPriceDollars(e.target.value)} placeholder="Price USD" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
+            <input required type="number" min={0} value={initialStock} onChange={(e) => setInitialStock(e.target.value)} placeholder="Initial Stock" className="rounded border border-slate-300 px-3 py-1.5 text-xs" />
+            <select
+              value={warehouseId || warehousesQuery.data?.data?.[0]?.id || ''}
+              onChange={(e) => setWarehouseId(e.target.value)}
+              className="rounded border border-slate-300 px-3 py-1.5 text-xs"
+            >
+              {(warehousesQuery.data?.data ?? []).map((wh) => (
+                <option key={wh.id} value={wh.id}>
+                  {wh.name} ({wh.code})
+                </option>
+              ))}
+            </select>
+            <textarea
+              required
+              minLength={10}
+              value={prodDesc}
+              onChange={(e) => setProdDesc(e.target.value)}
+              placeholder="Product description (min 10 chars)..."
+              className="rounded border border-slate-300 px-3 py-1.5 text-xs sm:col-span-3"
+            />
+            <button
+              type="submit"
+              disabled={createProductMutation.isPending}
+              className="rounded bg-brand-600 px-4 py-2 text-xs font-medium text-white hover:bg-brand-700 sm:col-span-3"
+            >
+              {createProductMutation.isPending ? 'Publishing...' : 'Publish Product & Index for AI Search'}
+            </button>
+          </form>
+        </section>
+      )}
     </div>
   );
 }

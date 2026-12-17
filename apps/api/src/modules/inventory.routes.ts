@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { claimIdempotencyKeyPgTx, runDurableTx } from '../db/pgTransactions.js';
 import { store } from '../db/store.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { AppError } from '../utils/errors.js';
@@ -45,7 +46,7 @@ inventoryRouter.get('/inventory', authenticate, requireRole('seller', 'warehouse
 inventoryRouter.post('/inventory/restock', authenticate, requireRole('seller', 'warehouse_operator', 'admin'), async (req, res, next) => {
   try {
     const body = restockSchema.parse(req.body);
-    const result = await store.withLock(() => {
+    const result = await runDurableTx(async (pgClient) => {
       const duplicate = store.stockLedger.find((l) => l.idempotencyKey === body.idempotencyKey);
       const sku = store.skus.get(body.skuId);
       if (!sku) throw new AppError(404, 'SKU_NOT_FOUND', 'SKU not found.');
@@ -63,6 +64,14 @@ inventoryRouter.post('/inventory/restock', authenticate, requireRole('seller', '
 
       if (duplicate) {
         return { balance: bal, idempotentReplay: true };
+      }
+      if (pgClient) {
+        const claimed = await claimIdempotencyKeyPgTx(pgClient, 'restock', body.idempotencyKey, {
+          skuId: body.skuId,
+        });
+        if (!claimed) {
+          return { balance: bal, idempotentReplay: true };
+        }
       }
 
       bal.onHand += body.quantity;
@@ -92,7 +101,7 @@ inventoryRouter.post('/inventory/restock', authenticate, requireRole('seller', '
 
 inventoryRouter.post('/inventory/expire-reservations', authenticate, requireRole('warehouse_operator', 'admin'), async (req, res, next) => {
   try {
-    const releasedCount = await store.withLock(() => {
+    const releasedCount = await runDurableTx(() => {
       const nowIso = new Date().toISOString();
       let released = 0;
 

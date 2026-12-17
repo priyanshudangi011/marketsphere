@@ -15,6 +15,14 @@ interface SellerListItem {
   commissionBps: number;
 }
 
+interface ReturnListItem {
+  id: string;
+  orderId: string;
+  reason: string;
+  status: string;
+  refundAmountCents: number;
+}
+
 interface ObservabilityDto {
   aiEnabled: boolean;
   activePromptVersion: string;
@@ -64,6 +72,27 @@ export function AdminPortalPanel({ onNotify }: { onNotify: (msg: string) => void
     queryFn: () => apiRequest<ObservabilityDto>('/ai/observability', { token }),
   });
 
+  const returnsQuery = useQuery({
+    queryKey: ['admin-returns', user?.id],
+    enabled: isPrivileged,
+    queryFn: () => apiRequest<ReturnListItem[]>('/returns', { token }),
+  });
+
+  const returnDecisionMutation = useMutation({
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      apiRequest(`/returns/${id}/decide`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ approve, idempotencyKey: `ui-refund-${id}` }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-returns'] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      onNotify('Return decision processed.');
+    },
+    onError: (err: Error) => onNotify(err.message),
+  });
+
   const sellerAction = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'suspend' }) =>
       apiRequest(`/sellers/${id}/${action}`, { method: 'POST', token }),
@@ -91,13 +120,13 @@ export function AdminPortalPanel({ onNotify }: { onNotify: (msg: string) => void
 
   const expireReservationsMutation = useMutation({
     mutationFn: () =>
-      apiRequest<{ releasedReservations: number }>('/inventory/expire-reservations', {
+      apiRequest<{ releasedCount: number }>('/inventory/expire-reservations', {
         method: 'POST',
         token,
       }),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['products'] });
-      onNotify(`Released ${res.data?.releasedReservations ?? 0} expired stock reservations.`);
+      onNotify(`Released ${res.data?.releasedCount ?? 0} expired stock reservations.`);
     },
     onError: (err: Error) => onNotify(err.message),
   });
@@ -250,6 +279,45 @@ export function AdminPortalPanel({ onNotify }: { onNotify: (msg: string) => void
                 )}
               </div>
             ))}
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="text-sm font-semibold text-slate-900">Support Return & Refund Queue</h3>
+          <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
+            {(returnsQuery.data?.data ?? []).map((ret) => (
+              <div key={ret.id} className="flex items-center justify-between gap-2 rounded border border-slate-200 p-3 text-xs">
+                <div>
+                  <p className="font-mono font-semibold text-slate-900">
+                    {ret.id} <span className="rounded bg-slate-100 px-1.5 py-0.5 font-sans">{ret.status}</span>
+                  </p>
+                  <p className="text-slate-600">
+                    Order {ret.orderId} • ${(ret.refundAmountCents / 100).toFixed(2)} • {ret.reason}
+                  </p>
+                </div>
+                {ret.status === 'requested' && (
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => returnDecisionMutation.mutate({ id: ret.id, approve: true })}
+                      className="rounded bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-700"
+                    >
+                      Approve Refund
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => returnDecisionMutation.mutate({ id: ret.id, approve: false })}
+                      className="rounded border border-rose-300 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-50"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+            {(returnsQuery.data?.data ?? []).length === 0 && (
+              <p className="text-xs text-slate-500">No pending or historical return requests.</p>
+            )}
           </div>
         </section>
 

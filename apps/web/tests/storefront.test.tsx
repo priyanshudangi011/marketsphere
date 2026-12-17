@@ -95,4 +95,73 @@ describe('MarketSphere Storefront & AI Drawer UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'admin' }));
     expect(screen.getByText(/Admin Governance, Incident Kill-Switch & AI Observability/i)).toBeInTheDocument();
   });
+
+  it('renders Seller and Admin role-scoped dashboards when authenticated', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('/auth/login')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              requestId: 'req-login',
+              data: {
+                accessToken: 'tok-123',
+                user: { id: 'u1', email: 'admin@marketsphere.test', fullName: 'Admin', role: 'admin' },
+              },
+            }),
+          };
+        }
+        if (url.includes('/ai/observability')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              requestId: 'req-obs',
+              data: {
+                aiEnabled: true,
+                activePromptVersion: 'v1.2.0',
+                availablePromptVersions: ['v1.1.0', 'v1.2.0'],
+                provider: 'mock',
+                model: 'gpt-4o-mini',
+                dailyBudgetUsd: 25,
+                totalCostUsd: 0.01,
+                totalRequests: 1,
+                fallbackCount: 0,
+                blockedSecurityCount: 0,
+                avgLatencyMs: 10,
+                recentLogs: [],
+                recentAuditEvents: [],
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ success: true, requestId: 'req-ok', data: [] }),
+        };
+      })
+    );
+
+    render(
+      <Providers>
+        <MarketplaceWorkspace />
+      </Providers>
+    );
+
+    fireEvent.change(screen.getByLabelText('Quick demo sign in'), {
+      target: { value: 'admin@marketsphere.test' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Sign out/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'admin' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Support Return & Refund Queue/i)).toBeInTheDocument();
+      expect(screen.getByText(/AI Observability & Incident Controls/i)).toBeInTheDocument();
+    });
+  });
 });

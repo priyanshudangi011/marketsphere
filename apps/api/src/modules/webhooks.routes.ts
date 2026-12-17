@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config/env.js';
+import { claimWebhookEventPgTx, runDurableTx } from '../db/pgTransactions.js';
 import { store } from '../db/store.js';
 import { sha256, verifyHmacSha256 } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
@@ -32,10 +33,23 @@ webhooksRouter.post('/webhooks/payment', async (req, res, next) => {
 
     const event = paymentWebhookSchema.parse(req.body);
 
-    const outcome = await store.withLock(() => {
+    const outcome = await runDurableTx(async (pgClient) => {
       const dedupeKey = `sandbox_pay:${event.eventId}`;
       if (store.webhookEvents.has(dedupeKey)) {
         return { duplicate: true, eventId: event.eventId };
+      }
+      if (pgClient) {
+        const claimed = await claimWebhookEventPgTx(pgClient, {
+          dedupeKey,
+          provider: 'sandbox_pay',
+          eventId: event.eventId,
+          eventType: event.eventType,
+          payloadHash: sha256(rawPayload),
+          processedAt: new Date().toISOString(),
+        });
+        if (!claimed) {
+          return { duplicate: true, eventId: event.eventId };
+        }
       }
 
       const payment = Array.from(store.payments.values()).find(
@@ -110,7 +124,7 @@ webhooksRouter.post('/webhooks/payment', async (req, res, next) => {
   }
 });
 
-webhooksRouter.post('/webhooks/shipping', (req, res, next) => {
+webhooksRouter.post('/webhooks/shipping', async (req, res, next) => {
   try {
     const signature = req.header('x-webhook-signature') ?? '';
     const rawPayload = JSON.stringify(req.body);
@@ -120,39 +134,56 @@ webhooksRouter.post('/webhooks/shipping', (req, res, next) => {
 
     const event = shippingWebhookSchema.parse(req.body);
     const dedupeKey = `sandbox_ship:${event.eventId}`;
-    if (store.webhookEvents.has(dedupeKey)) {
-      return res.json({ success: true, requestId: req.requestId, data: { duplicate: true } });
-    }
+    const outcome = await runDurableTx(async (pgClient) => {
+      if (store.webhookEvents.has(dedupeKey)) {
+        return { duplicate: true };
+      }
+      if (pgClient) {
+        const claimed = await claimWebhookEventPgTx(pgClient, {
+          dedupeKey,
+          provider: 'sandbox_ship',
+          eventId: event.eventId,
+          eventType: `shipment.${event.status}`,
+          payloadHash: sha256(rawPayload),
+          processedAt: new Date().toISOString(),
+        });
+        if (!claimed) {
+          return { duplicate: true };
+        }
+      }
 
-    const shipment = Array.from(store.shipments.values()).find(
-      (s) => s.trackingNumber === event.trackingNumber
-    );
-    if (!shipment) {
-      throw new AppError(404, 'SHIPMENT_NOT_FOUND', 'Shipment not found.');
-    }
+      const shipment = Array.from(store.shipments.values()).find(
+        (s) => s.trackingNumber === event.trackingNumber
+      );
+      if (!shipment) {
+        throw new AppError(404, 'SHIPMENT_NOT_FOUND', 'Shipment not found.');
+      }
 
-    const nowIso = new Date().toISOString();
-    store.webhookEvents.set(dedupeKey, {
-      id: crypto.randomUUID(),
-      provider: 'sandbox_ship',
-      eventId: event.eventId,
-      eventType: `shipment.${event.status}`,
-      payloadHash: sha256(rawPayload),
-      processedAt: nowIso,
+      const nowIso = new Date().toISOString();
+      store.webhookEvents.set(dedupeKey, {
+        id: crypto.randomUUID(),
+        provider: 'sandbox_ship',
+        eventId: event.eventId,
+        eventType: `shipment.${event.status}`,
+        payloadHash: sha256(rawPayload),
+        processedAt: nowIso,
+      });
+
+      shipment.status = event.status;
+      shipment.updatedAt = nowIso;
+
+      if (event.status === 'delivered') {
+        const order = store.orders.get(shipment.orderId);
+        if (order && order.status === 'shipped') {
+          order.status = 'delivered';
+          order.updatedAt = nowIso;
+        }
+      }
+
+      return { duplicate: false, shipment };
     });
 
-    shipment.status = event.status;
-    shipment.updatedAt = nowIso;
-
-    if (event.status === 'delivered') {
-      const order = store.orders.get(shipment.orderId);
-      if (order && order.status === 'shipped') {
-        order.status = 'delivered';
-        order.updatedAt = nowIso;
-      }
-    }
-
-    res.json({ success: true, requestId: req.requestId, data: { duplicate: false, shipment } });
+    res.json({ success: true, requestId: req.requestId, data: outcome });
   } catch (err) {
     next(err);
   }

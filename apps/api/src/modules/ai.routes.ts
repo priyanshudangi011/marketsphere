@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { agentApprovalSchema, aiFeedbackSchema, aiQuerySchema } from '@marketsphere/shared';
 import { z } from 'zod';
 import { config } from '../config/env.js';
+import { runDurableTx } from '../db/pgTransactions.js';
 import { store } from '../db/store.js';
 import {
   MCP_TOOLS,
@@ -185,81 +186,85 @@ aiRouter.post('/ai/agent/return-assistant', authenticate, requireRole('customer'
   }
 });
 
-aiRouter.post('/ai/agent/approve', authenticate, (req, res, next) => {
+aiRouter.post('/ai/agent/approve', authenticate, async (req, res, next) => {
   try {
     const body = agentApprovalSchema.parse(req.body);
-    const run = store.agentWorkflowRuns.get(body.workflowRunId);
-    if (!run) throw new AppError(404, 'WORKFLOW_NOT_FOUND', 'Agent workflow run not found.');
+    const outcome = await runDurableTx(() => {
+      const run = store.agentWorkflowRuns.get(body.workflowRunId);
+      if (!run) throw new AppError(404, 'WORKFLOW_NOT_FOUND', 'Agent workflow run not found.');
 
-    if (run.userId !== req.user!.sub && req.user!.role !== 'admin' && req.user!.role !== 'support_agent') {
-      throw new AppError(403, 'FORBIDDEN', 'Not authorized to approve this workflow run.');
-    }
+      if (run.userId !== req.user!.sub && req.user!.role !== 'admin' && req.user!.role !== 'support_agent') {
+        throw new AppError(403, 'FORBIDDEN', 'Not authorized to approve this workflow run.');
+      }
 
-    if (run.currentState === 'completed' || run.currentState === 'rejected') {
-      return res.json({ success: true, requestId: req.requestId, data: { run, idempotentReplay: true } });
-    }
-    if (run.currentState !== 'awaiting_approval') {
-      throw new AppError(409, 'INVALID_WORKFLOW_STATE', `Workflow is in state '${run.currentState}'.`);
-    }
+      if (run.currentState === 'completed' || run.currentState === 'rejected') {
+        return { run, idempotentReplay: true };
+      }
+      if (run.currentState !== 'awaiting_approval') {
+        throw new AppError(409, 'INVALID_WORKFLOW_STATE', `Workflow is in state '${run.currentState}'.`);
+      }
 
-    const nowIso = new Date().toISOString();
-    run.approvedBy = req.user!.sub;
-    run.approvedAt = nowIso;
-    run.approvalReason = body.reason;
-    run.stepCount += 1;
-    run.updatedAt = nowIso;
+      const nowIso = new Date().toISOString();
+      run.approvedBy = req.user!.sub;
+      run.approvedAt = nowIso;
+      run.approvalReason = body.reason;
+      run.stepCount += 1;
+      run.updatedAt = nowIso;
 
-    if (!body.approved) {
-      run.currentState = 'rejected';
+      if (!body.approved) {
+        run.currentState = 'rejected';
+        store.recordAudit({
+          correlationId: req.requestId,
+          actorId: req.user!.sub,
+          actorRole: req.user!.role,
+          action: 'agent.action_rejected',
+          resourceType: 'agent_workflow_run',
+          resourceId: run.id,
+          details: { reason: body.reason },
+        });
+        return { run, idempotentReplay: false };
+      }
+
+      const args = run.proposedAction!.arguments as {
+        orderId: string;
+        orderItemId: string;
+        reason: string;
+      };
+      const order = store.orders.get(args.orderId)!;
+      const item = order.items.find((i) => i.id === args.orderItemId)!;
+
+      const returnId = `ret-${crypto.randomUUID().slice(0, 8)}`;
+      const ret = {
+        id: returnId,
+        orderId: order.id,
+        orderItemId: item.id,
+        customerId: order.customerId,
+        quantity: 1,
+        reason: args.reason,
+        status: 'requested' as const,
+        refundAmountCents: item.unitPriceCents,
+        idempotencyKey: `agent:${run.id}`,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      store.returns.set(returnId, ret);
+      run.currentState = 'completed';
+      run.statePayload = { ...run.statePayload, createdReturnId: returnId };
+
       store.recordAudit({
         correlationId: req.requestId,
         actorId: req.user!.sub,
         actorRole: req.user!.role,
-        action: 'agent.action_rejected',
-        resourceType: 'agent_workflow_run',
-        resourceId: run.id,
-        details: { reason: body.reason },
+        action: 'agent.action_approved_executed',
+        resourceType: 'return',
+        resourceId: returnId,
+        details: { workflowRunId: run.id },
       });
-      return res.json({ success: true, requestId: req.requestId, data: { run, idempotentReplay: false } });
-    }
 
-    const args = run.proposedAction!.arguments as {
-      orderId: string;
-      orderItemId: string;
-      reason: string;
-    };
-    const order = store.orders.get(args.orderId)!;
-    const item = order.items.find((i) => i.id === args.orderItemId)!;
-
-    const returnId = `ret-${crypto.randomUUID().slice(0, 8)}`;
-    const ret = {
-      id: returnId,
-      orderId: order.id,
-      orderItemId: item.id,
-      customerId: order.customerId,
-      quantity: 1,
-      reason: args.reason,
-      status: 'requested' as const,
-      refundAmountCents: item.unitPriceCents,
-      idempotencyKey: `agent:${run.id}`,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-    store.returns.set(returnId, ret);
-    run.currentState = 'completed';
-    run.statePayload = { ...run.statePayload, createdReturnId: returnId };
-
-    store.recordAudit({
-      correlationId: req.requestId,
-      actorId: req.user!.sub,
-      actorRole: req.user!.role,
-      action: 'agent.action_approved_executed',
-      resourceType: 'return',
-      resourceId: returnId,
-      details: { workflowRunId: run.id },
+      return { run, createdReturn: ret, idempotentReplay: false };
     });
 
-    res.json({ success: true, requestId: req.requestId, data: { run, createdReturn: ret, idempotentReplay: false } });
+    res.json({ success: true, requestId: req.requestId, data: outcome });
   } catch (err) {
     next(err);
   }

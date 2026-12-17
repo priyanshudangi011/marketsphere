@@ -2,7 +2,6 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { config } from './config/env.js';
-import { schedulePostgresPersist } from './db/postgresPersistence.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requestContext } from './middleware/requestContext.js';
 import { aiRouter } from './modules/ai.routes.js';
@@ -34,16 +33,6 @@ export function createApp() {
   );
   app.use(express.json({ limit: '1mb' }));
   app.use(requestContext);
-  app.use((req, res, next) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
-      res.on('finish', () => {
-        if (res.statusCode < 400) {
-          schedulePostgresPersist();
-        }
-      });
-    }
-    next();
-  });
 
   // Root-level health probes for Docker/Kubernetes/load balancers
   app.use('/', healthRouter);

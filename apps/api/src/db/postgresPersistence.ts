@@ -1,46 +1,51 @@
-import { config } from '../config/env.js';
+import { ensurePostgresTransactionalSchema, isPostgresBackend, syncInventoryBalancesToPg } from './pgTransactions.js';
 import { getPostgresPool } from './postgresPool.js';
 import { store } from './store.js';
 
 let postgresConnected = false;
-let persistTimer: NodeJS.Timeout | null = null;
-let persisting = false;
 
 export function isPostgresConnected(): boolean {
   return postgresConnected;
 }
 
 /**
- * Initializes PostgreSQL state persistence when DATA_BACKEND=postgres.
+ * Initializes PostgreSQL transactional tables and durable snapshot state when DATA_BACKEND=postgres.
  * Restores persisted store state if present, or writes the initial seeded snapshot.
  */
 export async function initPostgresPersistence(): Promise<void> {
-  if (config.dataBackend !== 'postgres') return;
+  if (!isPostgresBackend()) return;
 
   try {
     const pool = getPostgresPool();
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS marketsphere_runtime_state (
-        id TEXT PRIMARY KEY,
-        payload JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
+    await ensurePostgresTransactionalSchema(pool);
 
-    const existing = await pool.query<{ payload: Record<string, unknown> }>(
-      'SELECT payload FROM marketsphere_runtime_state WHERE id = $1',
-      ['primary']
-    );
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1)', [9042001]);
 
-    if (existing.rows.length > 0 && existing.rows[0]?.payload) {
-      store.importSnapshot(existing.rows[0].payload);
-    } else {
-      await pool.query(
-        `INSERT INTO marketsphere_runtime_state (id, payload, updated_at)
-         VALUES ($1, $2::jsonb, NOW())
-         ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-        ['primary', JSON.stringify(store.exportSnapshot())]
+      const existing = await client.query<{ payload: Record<string, unknown> }>(
+        'SELECT payload FROM marketsphere_runtime_state WHERE id = $1 FOR UPDATE',
+        ['primary']
       );
+
+      if (existing.rows.length > 0 && existing.rows[0]?.payload) {
+        store.importSnapshot(existing.rows[0].payload);
+      } else {
+        await client.query(
+          `INSERT INTO marketsphere_runtime_state (id, payload, updated_at)
+           VALUES ($1, $2::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          ['primary', JSON.stringify(store.exportSnapshot())]
+        );
+      }
+      await syncInventoryBalancesToPg(client);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
     }
 
     postgresConnected = true;
@@ -48,7 +53,7 @@ export async function initPostgresPersistence(): Promise<void> {
       JSON.stringify({
         timestamp: new Date().toISOString(),
         level: 'info',
-        message: 'PostgreSQL persistence initialized successfully',
+        message: 'PostgreSQL transactional persistence initialized successfully',
       })
     );
   } catch (err) {
@@ -65,17 +70,29 @@ export async function initPostgresPersistence(): Promise<void> {
 }
 
 export async function flushPostgresState(): Promise<void> {
-  if (config.dataBackend !== 'postgres' || !postgresConnected || persisting) return;
-  persisting = true;
+  if (!isPostgresBackend() || !postgresConnected) return;
   try {
     const pool = getPostgresPool();
-    const snapshot = await store.withLock(() => JSON.stringify(store.exportSnapshot()));
-    await pool.query(
-      `INSERT INTO marketsphere_runtime_state (id, payload, updated_at)
-       VALUES ($1, $2::jsonb, NOW())
-       ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-      ['primary', snapshot]
-    );
+    await store.withLock(async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock($1)', [9042001]);
+        await syncInventoryBalancesToPg(client);
+        await client.query(
+          `INSERT INTO marketsphere_runtime_state (id, payload, updated_at)
+           VALUES ($1, $2::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          ['primary', JSON.stringify(store.exportSnapshot())]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
   } catch (err) {
     console.error(
       JSON.stringify({
@@ -85,17 +102,5 @@ export async function flushPostgresState(): Promise<void> {
         error: (err as Error).message,
       })
     );
-  } finally {
-    persisting = false;
   }
-}
-
-export function schedulePostgresPersist(): void {
-  if (config.dataBackend !== 'postgres' || !postgresConnected) return;
-  if (persistTimer) clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
-    persistTimer = null;
-    void flushPostgresState();
-  }, 150);
-  persistTimer.unref();
 }

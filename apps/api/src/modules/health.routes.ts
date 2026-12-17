@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { config } from '../config/env.js';
 import { isPostgresConnected } from '../db/postgresPersistence.js';
+import { checkRedisHealth } from '../db/redisClient.js';
 import { store } from '../db/store.js';
 import { isAiEnabled } from '../integrations/aiService.js';
 import { checkFastApiHealth } from '../integrations/fastApiClient.js';
@@ -22,7 +23,7 @@ healthRouter.get('/health', (req, res) => {
 });
 
 healthRouter.get('/ready', async (req, res) => {
-  const fastApiStatus = await checkFastApiHealth();
+  const [fastApiStatus, redisStatus] = await Promise.all([checkFastApiHealth(), checkRedisHealth()]);
   res.json({
     success: true,
     requestId: req.requestId,
@@ -30,6 +31,7 @@ healthRouter.get('/ready', async (req, res) => {
       ready: true,
       backend: config.dataBackend,
       postgresConnected: isPostgresConnected(),
+      redisStatus,
       fastApiStatus,
       aiEnabled: isAiEnabled(),
       productsCount: store.products.size,
