@@ -2,10 +2,10 @@
 
 **Learner:** Priyanshu Dangi  
 **Project:** MarketSphere — Multi-Vendor Commerce, Inventory, Order & AI Platform  
-**Live Web URL (Existing Deployment, Redeploy Pending Approval):** https://web-production-f4aae8dc.up.railway.app  
-**Live API Base URL (Existing Deployment, Redeploy Pending Approval):** https://api-production-2a60ad3c.up.railway.app/api/v1  
-**Live FastAPI URL (Existing Deployment, Redeploy Pending Approval):** https://ai-recommender-production.up.railway.app  
-**GitHub Repository:** Pending user `gh auth login` & publication approval (separate `marketsphere` repository prepared locally)
+**Live Web URL (Verified Live):** https://web-production-f4aae8dc.up.railway.app  
+**Live API Base URL (Verified Live):** https://api-production-2a60ad3c.up.railway.app/api/v1  
+**Live FastAPI URL (Verified Live):** https://ai-recommender-production.up.railway.app  
+**GitHub Repository:** Approved for public `marketsphere` publication; awaiting `gh auth login` completion by user
 
 ---
 
@@ -21,7 +21,8 @@
 | Production Build (`shared`, `api`, `web`) | **PASS** | `npm run build` exited `0`; `next build` (Next.js 15.5.31) generated all 10 routes cleanly |
 | Playwright 5-Role E2E Suite | **PASS** | `apps/web/tests/e2e/marketplace.spec.ts`: `5/5` passed (`6.3s`) in Chromium against local FastAPI + Express API + Next.js |
 | Desktop & Mobile Screenshots | **PASS** | Captured & visually inspected `desktop_storefront.png`, `desktop_product.png`, `desktop_seller.png`, `desktop_admin.png`, and `mobile_storefront.png` in `docs/screenshots/` |
-| Live Railway Redeploy & GitHub Push | **PENDING USER APPROVAL** | Awaiting explicit user approval and GitHub CLI authentication before pushing public repository and redeploying updated build to existing Railway URLs |
+| Live Railway Deployment (`web`, `api`, `ai-recommender`) | **PASS (Live & Verified)** | Deployments `abd00181` (`web`), `9f414975` (`api`), `0fc32155` (`ai-recommender`) `SUCCESS`; `/ready` (`postgresConnected: true`, `redisStatus: "ok"`, `fastApiStatus: "ok"`, `productsCount: 32`), `/products?limit=40` (`32` items with images), `/recommendations` (`4` items, `source: fastapi`), `/eval/run` (`5/5`, `pass_rate: 1.0`), and all 8 Next.js routes + assets HTTP `200` |
+| Public GitHub Repository (`marketsphere`) | **AWAITING `gh auth login`** | User approved public repo creation; awaiting `gh auth login` session to run `gh repo create marketsphere --public --source=. --remote=origin --push` |
 
 ---
 
@@ -81,7 +82,7 @@
 
 ### Assessment 10 — Git Collaboration & Reviews (+ Versioned Prompts & Agents)
 - **Implementation:** `.github/PULL_REQUEST_TEMPLATE.md`, `.github/CODEOWNERS`, versioned `PROMPT_REGISTRY` (`v1.1.0`, `v1.2.0`) with runtime rollback, `gh` CLI installed locally (`v2.108.0`).
-- **Pending:** `gh auth login` + pushing separate `marketsphere` repository upon user approval.
+- **Pending:** User approved public `marketsphere` GitHub repository creation; awaiting user `gh auth login` session to run `gh repo create marketsphere --public --source=. --remote=origin --push`.
 
 ### Assessment 11 — Marketplace CI/CD (+ AI Quality Gates)
 - **Implementation:** `.github/workflows/ci-cd.yml` (`node-quality-and-tests`, `python-ai-and-eval-gate` asserting `pass_rate >= 1.0`, `docker-build`, `deploy-staging`, `deploy-production`).
@@ -100,7 +101,7 @@
 - **Implementation:** `docs/openapi.yaml`, `docs/MarketSphere.postman_collection.json`, `docs/ARCHITECTURE.md` (Mermaid architecture, ER, and HITL sequence diagrams), `docs/ASSESSMENT_GUIDE.md`.
 
 ### Assessment 14 — Marketplace Deployment (+ Production AI Observability)
-- **Implementation:** Existing HTTPS Railway deployment (`web`, `api`, `ai-recommender`, private `Postgres`, private `Redis`; zero public DB TCP proxies). Ready to redeploy updated UI, 32-product seed, analytics/support routes, and FastAPI catalog upon explicit user approval.
+- **Implementation:** Live HTTPS Railway project `marketsphere` redeployed and verified (`web` `abd00181`, `api` `9f414975`, `ai-recommender` `0fc32155`, private `Postgres` 18, private `Redis` 8.2; zero public DB TCP proxies). Live `/ready` (`productsCount: 32`, `fastApiStatus: "ok"`, `redisStatus: "ok"`), `/recommendations` (`4` items, `source: fastapi`), `/eval/run` (`5/5`), and all 8 Next.js routes return HTTP `200`.
 - **Known Limitation:** Railway Free tier caps at 5 services, so the reservation-expiry worker runs both as a standalone entrypoint (`worker.ts`) and via a Redis-locked 30s interval inside `api` (`server.ts`).
 
 ### Assessment 15 — Marketplace Incident Simulation (+ Agentic Incident Response)
