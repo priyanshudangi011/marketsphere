@@ -16,6 +16,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci --workspaces --include-workspace-root
+      - run: npm run lint
       - run: npm run build --workspace=@marketsphere/shared
       - run: npm run typecheck
       - run: npm run test
@@ -30,7 +31,7 @@ jobs:
       - working-directory: services/ai-recommender
         run: |
           pip install -r requirements.txt
-          pytest -v
+          python -m pytest -v
       - name: Enforce AI Golden Eval Threshold (100%)
         working-directory: services/ai-recommender
         run: |
