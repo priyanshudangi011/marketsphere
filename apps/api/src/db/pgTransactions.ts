@@ -233,6 +233,7 @@ export async function runDurableTx<T>(
       );
       if (stateRow.rows.length > 0 && stateRow.rows[0]?.payload) {
         store.importSnapshot(stateRow.rows[0].payload);
+        store.ensureCatalogSeeded();
       }
 
       const result = await fn(client);
