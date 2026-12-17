@@ -1,0 +1,4 @@
+* @marketsphere-maintainers
+/db/migrations/ @marketsphere-db-owners
+/services/ai-recommender/eval/ @marketsphere-ai-safety
+/apps/api/src/integrations/aiService.ts @marketsphere-ai-safety

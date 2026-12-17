@@ -1,0 +1,60 @@
+name: MarketSphere CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  node-quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci --workspaces --include-workspace-root
+      - run: npm run build --workspace=@marketsphere/shared
+      - run: npm run typecheck
+      - run: npm run test
+
+  python-ai-and-eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: services/ai-recommender
+        run: |
+          pip install -r requirements.txt
+          pytest -v
+      - name: Enforce AI Golden Eval Threshold (100%)
+        working-directory: services/ai-recommender
+        run: |
+          python -c "from fastapi.testclient import TestClient; from app.main import app; r=TestClient(app).post('/eval/run').json(); print(r); assert r['pass_rate'] >= 1.0"
+
+  docker-build:
+    needs: [node-quality-and-tests, python-ai-and-eval-gate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+
+  deploy-staging:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - run: echo "Deploy validated MarketSphere containers to staging environment"
+
+  deploy-production:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [deploy-staging]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Manual approval passed; promoting MarketSphere release to production"

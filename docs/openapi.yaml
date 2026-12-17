@@ -1,0 +1,113 @@
+openapi: 3.0.3
+info:
+  title: MarketSphere Multi-Vendor Commerce & AI API
+  version: 1.0.0
+  description: REST and AI/Agentic endpoints for MarketSphere (Assessments 01-15).
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local Express API
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Service healthy
+  /auth/login:
+    post:
+      summary: Authenticate user and issue JWT pair
+      responses:
+        '200':
+          description: Access and refresh tokens returned
+        '401':
+          description: Invalid credentials
+  /products:
+    get:
+      summary: Search and paginate published products
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: category
+          schema: { type: string }
+      responses:
+        '200':
+          description: Paginated product list with SKU availability
+    post:
+      summary: Create product & SKUs (approved seller/admin)
+      responses:
+        '201':
+          description: Product created
+  /cart/items:
+    post:
+      summary: Add SKU to customer cart
+      responses:
+        '201':
+          description: Cart updated
+  /checkout:
+    post:
+      summary: Atomically reserve inventory, create order & payment intent
+      responses:
+        '201':
+          description: Order created
+        '409':
+          description: Insufficient stock (oversell prevented)
+  /orders/{id}/ship:
+    post:
+      summary: Generate shipping label and mark order shipped
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '201':
+          description: Shipment created
+  /returns:
+    post:
+      summary: Request item return
+      responses:
+        '201':
+          description: Return created
+  /returns/{id}/decide:
+    post:
+      summary: Approve or reject return with idempotent sandbox refund
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Return decision applied
+  /webhooks/payment:
+    post:
+      summary: Signed & deduplicated payment webhook receiver
+      responses:
+        '200':
+          description: Processed or safely deduplicated
+        '401':
+          description: Invalid HMAC signature
+  /ai/query:
+    post:
+      summary: Grounded AI assistant Q&A with tenant/role isolation
+      responses:
+        '200':
+          description: Grounded answer with source citations
+        '400':
+          description: Blocked prompt injection
+        '503':
+          description: AI disabled (core commerce unaffected)
+  /ai/agent/return-assistant:
+    post:
+      summary: Start bounded return workflow pausing for human approval
+      responses:
+        '201':
+          description: Checkpointed in awaiting_approval
+  /ai/agent/approve:
+    post:
+      summary: Approve or reject proposed agentic return action
+      responses:
+        '200':
+          description: Executed idempotently or rejected

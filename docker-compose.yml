@@ -1,0 +1,121 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: marketsphere
+      POSTGRES_USER: ${POSTGRES_USER:-marketsphere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdevpassword}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+    networks:
+      - internal_data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-marketsphere}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redisdata:/data
+    networks:
+      - internal_data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-recommender:
+    build:
+      context: ./services/ai-recommender
+    environment:
+      AI_FEATURE_ENABLED: ${AI_FEATURE_ENABLED:-true}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+    networks:
+      - internal_app
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DATA_BACKEND: ${DATA_BACKEND:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-marketsphere}:${POSTGRES_PASSWORD:-localdevpassword}@postgres:5432/marketsphere
+      REDIS_URL: redis://redis:6379
+      FASTAPI_INTERNAL_URL: http://ai-recommender:8000
+      AI_FEATURE_ENABLED: ${AI_FEATURE_ENABLED:-true}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change-me-in-env-file-32chars-min}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-me-refresh-env-32chars-min}
+      WEBHOOK_PAYMENT_SECRET: ${WEBHOOK_PAYMENT_SECRET:-change-me-payment-secret}
+      WEBHOOK_SHIPPING_SECRET: ${WEBHOOK_SHIPPING_SECRET:-change-me-shipping-secret}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-recommender:
+        condition: service_healthy
+    networks:
+      - internal_data
+      - internal_app
+      - public_edge
+    mem_limit: 512m
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["node", "apps/api/dist/worker.js"]
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DATA_BACKEND: ${DATA_BACKEND:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-marketsphere}:${POSTGRES_PASSWORD:-localdevpassword}@postgres:5432/marketsphere
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - internal_data
+      - internal_app
+    mem_limit: 256m
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}
+      NEXT_PUBLIC_AI_ENABLED: ${NEXT_PUBLIC_AI_ENABLED:-true}
+    depends_on:
+      - api
+    networks:
+      - public_edge
+    mem_limit: 512m
+
+networks:
+  public_edge:
+  internal_app:
+    internal: true
+  internal_data:
+    internal: true
+
+volumes:
+  pgdata:
+  redisdata:
