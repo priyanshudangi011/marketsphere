@@ -15,9 +15,15 @@
     "test": "npm run test --workspace=@marketsphere/api && npm run test --workspace=@marketsphere/web",
     "test:api": "npm run test --workspace=@marketsphere/api",
     "test:web": "npm run test --workspace=@marketsphere/web",
+    "lint": "eslint packages/shared/src apps/api/src apps/web/src",
     "typecheck": "npm run typecheck --workspace=@marketsphere/shared && npm run typecheck --workspace=@marketsphere/api && npm run typecheck --workspace=@marketsphere/web"
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "typescript-eslint": "^8.76.0"
   }
 }

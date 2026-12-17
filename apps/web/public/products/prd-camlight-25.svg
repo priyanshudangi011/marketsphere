@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 400" width="480" height="400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff7ed"/>
+      <stop offset="100%" stop-color="#ffedd5"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="45%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="480" height="400" fill="url(#bg)"/>
+  <circle cx="240" cy="190" r="185" fill="url(#glow)"/>
+  <ellipse cx="240" cy="322" rx="145" ry="20" fill="#0f172a" opacity="0.1"/>
+  <g transform="translate(100,125)">
+        <rect x="0" y="0" width="280" height="140" rx="18" fill="#1e293b"/>
+        <rect x="14" y="14" width="252" height="112" rx="10" fill="#0f172a"/>
+        <circle cx="205" cy="70" r="34" fill="#334155" stroke="#ea580c" stroke-width="3"/>
+        <circle cx="52" cy="70" r="14" fill="#475569" stroke="#cbd5e1" stroke-width="3"/>
+        <circle cx="96" cy="70" r="10" fill="#475569" stroke="#cbd5e1" stroke-width="2"/>
+        <rect x="125" y="55" width="26" height="30" rx="4" fill="#ea580c" opacity="0.8"/>
+      </g>
+  <text x="24" y="374" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#431407" opacity="0.65">POCKET RGBWW LIGHT</text>
+</svg>

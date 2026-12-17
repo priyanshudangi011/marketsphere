@@ -31,6 +31,12 @@ export async function initPostgresPersistence(): Promise<void> {
 
       if (existing.rows.length > 0 && existing.rows[0]?.payload) {
         store.importSnapshot(existing.rows[0].payload);
+        if (store.ensureCatalogSeeded()) {
+          await client.query(
+            `UPDATE marketsphere_runtime_state SET payload = $1::jsonb, updated_at = NOW() WHERE id = 'primary'`,
+            [JSON.stringify(store.exportSnapshot())]
+          );
+        }
       } else {
         await client.query(
           `INSERT INTO marketsphere_runtime_state (id, payload, updated_at)

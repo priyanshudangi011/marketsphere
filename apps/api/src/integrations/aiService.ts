@@ -244,7 +244,7 @@ export async function generateGroundedAnswer(params: {
   const promptTemplate = PROMPT_REGISTRY[aiRuntimeState.activePromptVersion] ?? PROMPT_REGISTRY['v1.2.0'];
 
   // Simulate provider failure or call external OpenAI-compatible provider with timeout + safe fallback
-  let answer = '';
+  let answer: string;
   let degraded = false;
   let providerUsed: string = config.ai.provider;
 

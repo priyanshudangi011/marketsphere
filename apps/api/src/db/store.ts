@@ -8,6 +8,7 @@ import type {
   UserRole,
 } from '@marketsphere/shared';
 import { computeDeterministicEmbedding, hashPassword, sha256 } from '../utils/crypto.js';
+import { buildCatalogSeed, type SupportTicketRecord } from './catalogSeed.js';
 
 export interface UserRecord {
   id: string;
@@ -56,6 +57,8 @@ export interface ProductRecord {
   description: string;
   category: string;
   brand: string;
+  imageUrl?: string;
+  badge?: string;
   attributes: Record<string, string | number | boolean>;
   isPublished: boolean;
   createdAt: string;
@@ -337,6 +340,7 @@ export class MemoryStore {
   aiRequestLogs: AiRequestLogRecord[] = [];
   agentWorkflowRuns = new Map<string, AgentWorkflowRunRecord>();
   auditEvents: AuditEventRecord[] = [];
+  supportTickets = new Map<string, SupportTicketRecord>();
 
   private lockQueue: Promise<void> = Promise.resolve();
 
@@ -385,6 +389,7 @@ export class MemoryStore {
     this.aiRequestLogs = [];
     this.agentWorkflowRuns.clear();
     this.auditEvents = [];
+    this.supportTickets.clear();
     this.seed();
   }
 
@@ -412,6 +417,7 @@ export class MemoryStore {
       aiRequestLogs: this.aiRequestLogs,
       agentWorkflowRuns: Array.from(this.agentWorkflowRuns.entries()),
       auditEvents: this.auditEvents,
+      supportTickets: Array.from(this.supportTickets.entries()),
     };
   }
 
@@ -447,6 +453,7 @@ export class MemoryStore {
     if (Array.isArray(raw.aiRequestLogs)) this.aiRequestLogs = raw.aiRequestLogs as AiRequestLogRecord[];
     restoreMap('agentWorkflowRuns', this.agentWorkflowRuns);
     if (Array.isArray(raw.auditEvents)) this.auditEvents = raw.auditEvents as AuditEventRecord[];
+    restoreMap('supportTickets', this.supportTickets);
   }
 
   upsertKnowledgeChunk(input: Omit<AiKnowledgeChunkRecord, 'id' | 'contentHash' | 'embeddingVersion' | 'embedding' | 'createdAt'>): AiKnowledgeChunkRecord {
@@ -521,75 +528,13 @@ export class MemoryStore {
     ];
     warehouses.forEach((w) => this.warehouses.set(w.id, w));
 
-    const products: ProductRecord[] = [
-      {
-        id: 'prd-keyb-1',
-        sellerId: 'sel-apex-1',
-        title: 'Apex Tactile 75 Mechanical Keyboard',
-        slug: 'apex-tactile-75-keyboard',
-        description: 'Hot-swappable aluminum 75% mechanical keyboard with gasket mount, PBT keycaps, and USB-C/Bluetooth dual connectivity.',
-        category: 'Electronics',
-        brand: 'Apex Gear',
-        attributes: { layout: '75%', wireless: true, switchType: 'Tactile Brown' },
-        isPublished: true,
-        createdAt: now,
-      },
-      {
-        id: 'prd-pack-2',
-        sellerId: 'sel-apex-1',
-        title: 'Apex Nomad 28L Commuter Backpack',
-        slug: 'apex-nomad-28l-backpack',
-        description: 'Weather-resistant recycled ballistic nylon backpack with padded 16-inch laptop sleeve and quick-access travel pocket.',
-        category: 'Accessories',
-        brand: 'Apex Gear',
-        attributes: { capacityLiters: 28, waterResistant: true },
-        isPublished: true,
-        createdAt: now,
-      },
-      {
-        id: 'prd-anc-3',
-        sellerId: 'sel-lumen-2',
-        title: 'Lumen Studio ANC Wireless Headphones',
-        slug: 'lumen-studio-anc-headphones',
-        description: '40mm planar-inspired drivers with hybrid active noise cancellation, 45-hour battery, and multipoint Bluetooth 5.4.',
-        category: 'Audio',
-        brand: 'Lumen Audio',
-        attributes: { batteryHours: 45, anc: true },
-        isPublished: true,
-        createdAt: now,
-      },
-      {
-        id: 'prd-dac-4',
-        sellerId: 'sel-lumen-2',
-        title: 'Lumen Reference USB-C DAC Amplifier',
-        slug: 'lumen-reference-dac-amp',
-        description: 'Limited-run balanced desktop and portable DAC/Amp with dual ESS Sabre chips. Last unit in current batch.',
-        category: 'Audio',
-        brand: 'Lumen Audio',
-        attributes: { balancedOutput: '4.4mm', limitedBatch: true },
-        isPublished: true,
-        createdAt: now,
-      },
-    ];
-    products.forEach((p) => this.products.set(p.id, p));
-
-    const skus: SkuRecord[] = [
-      { id: 'sku-keyb-blk', productId: 'prd-keyb-1', sellerId: 'sel-apex-1', skuCode: 'APX-KB75-BLK', title: 'Charcoal Black / Tactile', priceCents: 14900, currency: 'USD', isActive: true },
-      { id: 'sku-keyb-slv', productId: 'prd-keyb-1', sellerId: 'sel-apex-1', skuCode: 'APX-KB75-SLV', title: 'Silver Frost / Linear', priceCents: 15900, currency: 'USD', isActive: true },
-      { id: 'sku-pack-olv', productId: 'prd-pack-2', sellerId: 'sel-apex-1', skuCode: 'APX-BP28-OLV', title: 'Olive Slate 28L', priceCents: 11900, currency: 'USD', isActive: true },
-      { id: 'sku-anc-obs', productId: 'prd-anc-3', sellerId: 'sel-lumen-2', skuCode: 'LMN-ANC-OBS', title: 'Obsidian Matte', priceCents: 24900, currency: 'USD', isActive: true },
-      { id: 'sku-dac-ltd', productId: 'prd-dac-4', sellerId: 'sel-lumen-2', skuCode: 'LMN-DAC-LTD', title: 'Titanium Limited (1 left)', priceCents: 29900, currency: 'USD', isActive: true },
-    ];
-    skus.forEach((s) => this.skus.set(s.id, s));
-
-    const balances: Array<{ skuId: string; warehouseId: string; onHand: number }> = [
-      { skuId: 'sku-keyb-blk', warehouseId: 'wh-east-1', onHand: 25 },
-      { skuId: 'sku-keyb-slv', warehouseId: 'wh-east-1', onHand: 12 },
-      { skuId: 'sku-pack-olv', warehouseId: 'wh-east-1', onHand: 30 },
-      { skuId: 'sku-anc-obs', warehouseId: 'wh-west-1', onHand: 18 },
-      { skuId: 'sku-dac-ltd', warehouseId: 'wh-west-1', onHand: 1 },
-    ];
-    for (const b of balances) {
+    const extended = buildCatalogSeed(now, defaultPw);
+    extended.users.forEach((u) => this.users.set(u.id, u));
+    extended.sellers.forEach((s) => this.sellers.set(s.id, s));
+    extended.warehouses.forEach((w) => this.warehouses.set(w.id, w));
+    extended.products.forEach((p) => this.products.set(p.id, p));
+    extended.skus.forEach((s) => this.skus.set(s.id, s));
+    for (const b of extended.balances) {
       const id = `${b.skuId}:${b.warehouseId}`;
       this.inventoryBalances.set(id, {
         id,
@@ -601,6 +546,9 @@ export class MemoryStore {
         updatedAt: now,
       });
     }
+    extended.reviews.forEach((r) => this.reviews.set(r.id, r));
+    extended.orders.forEach((o) => this.orders.set(o.id, o));
+    extended.supportTickets.forEach((t) => this.supportTickets.set(t.id, t));
 
     const future = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
     this.discounts.set('WELCOME10', {
@@ -627,7 +575,7 @@ export class MemoryStore {
     });
 
     // Seed grounded knowledge chunks for RAG + security/tenant isolation tests
-    for (const p of products) {
+    for (const p of extended.products) {
       this.upsertKnowledgeChunk({
         sourceType: 'product',
         sourceId: p.id,
@@ -683,6 +631,91 @@ export class MemoryStore {
       metadata: { status: 'revoked' },
       isRevoked: true,
     });
+  }
+
+  /**
+   * Ensures expanded catalog products/sellers/tickets exist when upgrading an existing persisted snapshot.
+   * Never overwrites existing user records, orders, or live stock levels.
+   */
+  ensureCatalogSeeded(): boolean {
+    const now = new Date().toISOString();
+    const defaultPw = hashPassword('MarketSphere123!');
+    const extended = buildCatalogSeed(now, defaultPw);
+    let changed = false;
+
+    for (const u of extended.users) {
+      if (!this.users.has(u.id)) {
+        this.users.set(u.id, u);
+        changed = true;
+      }
+    }
+    for (const s of extended.sellers) {
+      if (!this.sellers.has(s.id)) {
+        this.sellers.set(s.id, s);
+        changed = true;
+      }
+    }
+    for (const w of extended.warehouses) {
+      if (!this.warehouses.has(w.id)) {
+        this.warehouses.set(w.id, w);
+        changed = true;
+      }
+    }
+    for (const p of extended.products) {
+      const existing = this.products.get(p.id);
+      if (!existing) {
+        this.products.set(p.id, p);
+        this.upsertKnowledgeChunk({
+          sourceType: 'product',
+          sourceId: p.id,
+          tenantId: 'global',
+          accessScope: 'public',
+          allowedRoles: ['customer', 'seller', 'warehouse_operator', 'support_agent', 'admin'],
+          content: `Product ${p.title} by ${p.brand} (${p.category}): ${p.description}`,
+          metadata: { productId: p.id, category: p.category, brand: p.brand },
+          isRevoked: false,
+        });
+        changed = true;
+      } else if (!existing.imageUrl && p.imageUrl) {
+        existing.imageUrl = p.imageUrl;
+        existing.badge = existing.badge ?? p.badge;
+        changed = true;
+      }
+    }
+    for (const sku of extended.skus) {
+      if (!this.skus.has(sku.id)) {
+        this.skus.set(sku.id, sku);
+        changed = true;
+      }
+    }
+    for (const b of extended.balances) {
+      const id = `${b.skuId}:${b.warehouseId}`;
+      if (!this.inventoryBalances.has(id)) {
+        this.inventoryBalances.set(id, {
+          id,
+          skuId: b.skuId,
+          warehouseId: b.warehouseId,
+          onHand: b.onHand,
+          reserved: 0,
+          version: 1,
+          updatedAt: now,
+        });
+        changed = true;
+      }
+    }
+    for (const r of extended.reviews) {
+      if (!this.reviews.has(r.id)) {
+        this.reviews.set(r.id, r);
+        changed = true;
+      }
+    }
+    for (const t of extended.supportTickets) {
+      if (!this.supportTickets.has(t.id)) {
+        this.supportTickets.set(t.id, t);
+        changed = true;
+      }
+    }
+    return changed;
   }
 }
 

@@ -27,11 +27,14 @@ function getAvailableStockForSku(skuId: string): number {
 catalogRouter.get('/products', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
   const category = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+  const brand = typeof req.query.brand === 'string' ? req.query.brand.trim().toLowerCase() : '';
   const sellerId = typeof req.query.sellerId === 'string' ? req.query.sellerId : '';
+  const inStockOnly = req.query.inStock === 'true';
+  const sort = typeof req.query.sort === 'string' ? req.query.sort : 'featured';
   const minPrice = req.query.minPrice ? Number(req.query.minPrice) : 0;
   const maxPrice = req.query.maxPrice ? Number(req.query.maxPrice) : Number.MAX_SAFE_INTEGER;
   const page = Math.max(1, Number(req.query.page ?? 1));
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 12)));
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 36)));
 
   let items = Array.from(store.products.values()).filter((p) => p.isPublished);
   if (q) {
@@ -39,11 +42,15 @@ catalogRouter.get('/products', (req, res) => {
       (p) =>
         p.title.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q)
+        p.brand.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
     );
   }
   if (category) {
     items = items.filter((p) => p.category.toLowerCase() === category);
+  }
+  if (brand) {
+    items = items.filter((p) => p.brand.toLowerCase() === brand);
   }
   if (sellerId) {
     items = items.filter((p) => p.sellerId === sellerId);
@@ -58,6 +65,7 @@ catalogRouter.get('/products', (req, res) => {
           availableStock: getAvailableStockForSku(s.id),
         }));
       const minSkuPrice = skus.length ? Math.min(...skus.map((s) => s.priceCents)) : 0;
+      const totalStock = skus.reduce((acc, s) => acc + s.availableStock, 0);
       const seller = store.sellers.get(product.sellerId);
       const reviews = Array.from(store.reviews.values()).filter((r) => r.productId === product.id);
       const avgRating = reviews.length
@@ -68,12 +76,24 @@ catalogRouter.get('/products', (req, res) => {
         ...product,
         sellerName: seller?.storeName ?? 'Unknown Seller',
         minPriceCents: minSkuPrice,
+        totalStock,
         avgRating,
         reviewCount: reviews.length,
         skus,
       };
     })
-    .filter((item) => item.minPriceCents >= minPrice && item.minPriceCents <= maxPrice);
+    .filter((item) => item.minPriceCents >= minPrice && item.minPriceCents <= maxPrice)
+    .filter((item) => (!inStockOnly ? true : item.totalStock > 0));
+
+  if (sort === 'price_asc') {
+    enriched.sort((a, b) => a.minPriceCents - b.minPriceCents);
+  } else if (sort === 'price_desc') {
+    enriched.sort((a, b) => b.minPriceCents - a.minPriceCents);
+  } else if (sort === 'rating') {
+    enriched.sort((a, b) => (b.avgRating ?? 0) - (a.avgRating ?? 0) || b.reviewCount - a.reviewCount);
+  } else if (sort === 'newest') {
+    enriched.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
 
   const total = enriched.length;
   const start = (page - 1) * limit;

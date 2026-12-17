@@ -5,6 +5,7 @@ import { config } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requestContext } from './middleware/requestContext.js';
 import { aiRouter } from './modules/ai.routes.js';
+import { analyticsSupportRouter } from './modules/analyticsSupport.routes.js';
 import { authRouter } from './modules/auth.routes.js';
 import { cartCheckoutRouter } from './modules/cartCheckout.routes.js';
 import { catalogRouter } from './modules/catalog.routes.js';
@@ -47,6 +48,7 @@ export function createApp() {
   apiV1.use('/', ordersRouter);
   apiV1.use('/', webhooksRouter);
   apiV1.use('/', aiRouter);
+  apiV1.use('/', analyticsSupportRouter);
 
   app.use('/api/v1', apiV1);
 

@@ -9,14 +9,21 @@ SYNTHETIC_CATALOG = {
     "prd-pack-2": {"title": "Apex Nomad 28L Commuter Backpack", "category": "Accessories", "popularity": 82},
     "prd-anc-3": {"title": "Lumen Studio ANC Wireless Headphones", "category": "Audio", "popularity": 94},
     "prd-dac-4": {"title": "Lumen Reference USB-C DAC Amplifier", "category": "Audio", "popularity": 79},
+    "prd-mouse-5": {"title": "Apex Aero 8K Wireless Pro Mouse", "category": "Electronics", "popularity": 90},
+    "prd-dock-6": {"title": "Apex Thunderbolt 5 Pro Dock (14-in-1)", "category": "Electronics", "popularity": 88},
+    "prd-hub-18": {"title": "Kinetix Atmos Matter Air Quality Hub", "category": "Smart Home", "popularity": 87},
+    "prd-lens-23": {"title": "Verve 35mm f/1.4 Prime Cinema Lens", "category": "Photography", "popularity": 91},
+    "prd-bar-28": {"title": "Kinetix HaloBar Asymmetric Monitor Light", "category": "Workspace", "popularity": 89},
 }
 
 CO_PURCHASE_BASKETS = [
     ["prd-keyb-1", "prd-anc-3"],
     ["prd-keyb-1", "prd-pack-2"],
+    ["prd-keyb-1", "prd-mouse-5", "prd-bar-28"],
     ["prd-anc-3", "prd-dac-4"],
     ["prd-keyb-1", "prd-anc-3", "prd-pack-2"],
-    ["prd-anc-3", "prd-dac-4"],
+    ["prd-lens-23", "prd-pack-2"],
+    ["prd-hub-18", "prd-bar-28"],
 ]
 
 
